@@ -1,9 +1,28 @@
 "use client";
 
 import posthog from "posthog-js";
+import type { CaptureResult } from "posthog-js";
 import { PostHogProvider as PHProvider, usePostHog } from "posthog-js/react";
 import { Suspense, useEffect } from "react";
 import { usePathname, useSearchParams } from "next/navigation";
+
+// Firefox raises "Permission denied to access property X" SecurityErrors when
+// JS (browser extensions, or rrweb/autocapture walking the DOM) touches a
+// property on an element inside a cross-origin iframe. These are third-party
+// browser noise, not failures in our own code, so we drop them before they
+// reach Error Tracking.
+function filterBrowserNoise(event: CaptureResult | null): CaptureResult | null {
+  if (event?.event === "$exception") {
+    const exceptions = event.properties?.$exception_list ?? [];
+    const isCrossOriginNoise = exceptions.some((exception: { value?: string }) =>
+      exception?.value?.includes("Permission denied to access property"),
+    );
+    if (isCrossOriginNoise) {
+      return null;
+    }
+  }
+  return event;
+}
 
 export function PostHogProvider({ children }: { children: React.ReactNode }) {
   useEffect(() => {
@@ -13,6 +32,7 @@ export function PostHogProvider({ children }: { children: React.ReactNode }) {
       capture_pageview: false, // We capture pageviews manually
       capture_pageleave: true, // Enable pageleave capture
       capture_exceptions: true, // This enables capturing exceptions using Error Tracking, set to false if you don't want this
+      before_send: filterBrowserNoise,
       debug: process.env.NODE_ENV === "development",
     });
   }, []);
